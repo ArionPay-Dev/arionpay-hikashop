@@ -2,7 +2,7 @@
 <extension type="plugin" version="4.0" method="upgrade" group="hikashoppayment">
 	<name>HikaShop ArionPay crypto payment plugin</name>
 	<creationDate>2026-11-14</creationDate>
-	<version>1.0.0</version>
+	<version>1.0.1</version>
 	<author>ArionPay</author>
 	<authorEmail>info@arionpay.com</authorEmail>
 	<authorUrl>https://arionpay.com</authorUrl>

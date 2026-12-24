@@ -14,7 +14,7 @@ require_once __DIR__ . '/lib/arionpay-php/autoload.php';
 
 class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
 {
-    const VERSION = '1.0.0';
+    const VERSION = '1.0.1';
     /** Invoice statuses (signed read) that mean "a payment is on its way". */
     const OPEN = ['pending', 'paid_partial', 'claim_pending'];
     const MAX_BODY_BYTES = 262144;
@@ -143,6 +143,10 @@ class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
      */
     private function paymentPageUrl($row)
     {
+        if ((bool) $row->test && !$this->isTest($this->payment_params)) {
+            // A test invoice can be paid with pretend money: once the shop is live, a test-mode order gets no payment page.
+            throw new \RuntimeException('Order ' . $row->order_id . ' was placed in test mode and this payment method is now in live mode.');
+        }
         $client = $this->client($this->payment_params);
         $attempt = max(1, (int) $row->attempt);
         if (!empty($row->invoice_id)) {
@@ -301,7 +305,9 @@ class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
             $this->writeToLog('ArionPay webhook refused: ' . $e->getMessage());
             $this->respond(401, ['error' => 'invalid signature']);
         }
-        if (\ArionPay\Webhook::isTestEvent($event)) {
+        // "Send test webhook" events (ids evt_test_... and inv_test_...) never touch an order. Not the top-level "test" flag:
+        // since ArionPay 2.0.78 real events of test invoices carry it too, and in test mode those still confirm the order.
+        if (strpos((string) $event['id'], 'evt_test_') === 0 || strpos((string) ($event['data']['invoice']['id'] ?? ''), 'inv_test_') === 0) {
             $this->writeToLog('ArionPay test webhook received (' . $event['type'] . '). Nothing changed.');
             $this->respond(200, ['received' => true, 'test' => true]);
         }
@@ -350,8 +356,9 @@ class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
             try {
                 $read = $this->client($this->payment_params)->getInvoice($row->invoice_id);
                 $status = $read['status'];
-                if ($status === 'paid' && (bool) $read['test'] === (bool) $row->test) {
-                    $this->confirmPaid($orderId, $read, 'signed read on return');
+                if ($status === 'paid' && (bool) $read['test'] === (bool) $row->test
+                    && $this->confirmPaid($orderId, $read, 'signed read on return') === 'test_in_live') {
+                    $status = 'test_in_live';
                 }
             } catch (\Throwable $e) {
                 $this->writeToLog('ArionPay: could not read invoice ' . $row->invoice_id . ': ' . $e->getMessage());
@@ -359,6 +366,8 @@ class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
         }
         if ($status === 'paid') {
             $app->enqueueMessage('Thank you! Your crypto payment is confirmed.', 'message');
+        } elseif ($status === 'test_in_live' || ((bool) $row->test && !$this->isTest($this->payment_params))) {
+            $app->enqueueMessage('This order was placed in test mode and cannot be paid now. Please place a new order.', 'warning');
         } elseif (in_array($status, self::OPEN, true)) {
             $app->enqueueMessage('Your payment is on its way. The order is confirmed as soon as the network confirms it.', 'message');
         } else {
@@ -370,7 +379,7 @@ class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
 
     /**
      * Confirm the order for a paid ArionPay invoice. Safe to call many times (under a database lock).
-     * Returns confirmed | duplicate | already_done | mismatch | not_waiting | locked.
+     * Returns confirmed | duplicate | already_done | mismatch | not_waiting | locked | test_in_live.
      */
     private function confirmPaid($orderId, array $invoice, $source)
     {
@@ -383,6 +392,12 @@ class plgHikashoppaymentArionpay extends hikashopPaymentPlugin
                 $this->noteOnce($row, 'mismatch-' . ($invoice['id'] ?? ''), 'ArionPay invoice ' . ($invoice['id'] ?? '') . ' is paid, but its amount or currency does not match this order. NOT confirmed: check it in your ArionPay dashboard.', true);
             }
             return 'mismatch';
+        }
+        if (!empty($invoice['test']) && !$this->isTest($this->payment_params)) {
+            // Anyone can pay a test invoice with pretend money on its checkout page: in live mode it never confirms an
+            // order, even one placed while the shop was still in test mode (webhook and return page alike).
+            $this->noteOnce($row, 'test-in-live-' . ($invoice['id'] ?? ''), 'ArionPay invoice ' . ($invoice['id'] ?? '') . ' is a TEST invoice (paid with pretend money, no real payment). This payment method is now in live mode, so the order was NOT confirmed.');
+            return 'test_in_live';
         }
         $db = \Joomla\CMS\Factory::getDbo();
         $lock = 'hk_arionpay_' . (int) $orderId;

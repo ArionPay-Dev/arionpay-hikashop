@@ -6,7 +6,7 @@ Tested on HikaShop Starter 6.8.2, Joomla 5.4.10 and PHP 8.3, against a real Ario
 
 ## Install
 
-1. In Joomla, go to **System > Install > Extensions** and upload `plg_hikashoppayment_arionpay-1.0.0.zip`.
+1. In Joomla, go to **System > Install > Extensions** and upload `plg_hikashoppayment_arionpay-1.0.1.zip`.
 2. In HikaShop, go to **System > Payment methods**, click **New** and choose **ArionPay**. (Or open **HikaShop > System > Payment methods > ArionPay > New**.)
 3. Fill in the fields below, set **Published** to **Yes** and save.
 
@@ -39,6 +39,10 @@ ArionPay prices invoices in USD, EUR, GBP, CAD, AUD, CHF, JPY, TRY, AED, INR, BR
 - The plugin sends ArionPay the order number, total and currency. It does not send the customer's name or address.
 - Turn on **DEBUG** in the payment method to write details to HikaShop's payment log. Keys and secrets are never logged.
 - You can change the "redirecting" page by copying `arionpay_end.php` to `templates/<your template>/hikashoppayment/arionpay_end.php`.
+
+## Changes
+
+- **1.0.1** (security): a TEST invoice, which anyone can pay with pretend money, no longer marks an order paid once the plugin is in live mode, even an order placed while it was still in test mode (by webhook or when the customer comes back from the payment page). Also: in test mode, payments of test invoices are confirmed by the webhook again. Since ArionPay 2.0.78 their webhooks carry `"test": true`, and the plugin took them for "Send test webhook" events and ignored them.
 
 ## License
 
